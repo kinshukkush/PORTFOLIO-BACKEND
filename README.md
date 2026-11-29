@@ -26,7 +26,7 @@ MONGODB_URI=mongodb://127.0.0.1:27017/kinshuk_portfolio
 FRONTEND_URLS=http://localhost:5173
 ```
 
-In production, also configure a verified Resend sender:
+In production, also configure Resend:
 
 ```env
 RESEND_API_KEY=re_...
@@ -36,6 +36,19 @@ SEND_AUTO_REPLY=false
 ```
 
 `FRONTEND_URLS` accepts a comma-separated origin allowlist.
+
+### Current ProFreeHost deployment
+
+The production frontend is served from `https://kinshuk.unaux.com`. Its free shared subdomain cannot publish the DNS records required for a verified Resend sender, so the supported temporary configuration is:
+
+```env
+FRONTEND_URLS=https://kinshuk.unaux.com,https://portfolio-frontend-mu-snowy.vercel.app
+FROM_EMAIL=Kinshuk Portfolio <onboarding@resend.dev>
+TO_EMAIL=kinshuksaxena3@gmail.com
+SEND_AUTO_REPLY=false
+```
+
+With this configuration, valid submissions are stored in MongoDB and the portfolio owner receives a notification. Resend's testing domain cannot send acknowledgements to arbitrary visitor addresses. Keep the API key only in Render's environment settings.
 
 ## Endpoints
 
