@@ -32,6 +32,7 @@ In production, also configure a verified Resend sender:
 RESEND_API_KEY=re_...
 FROM_EMAIL=Kinshuk Portfolio <portfolio@your-domain.com>
 TO_EMAIL=your-inbox@example.com
+SEND_AUTO_REPLY=false
 ```
 
 `FRONTEND_URLS` accepts a comma-separated origin allowlist.
@@ -56,6 +57,8 @@ Limits:
 - subject: optional, up to 160 characters
 - message: 10–4,000 characters
 - five submissions per IP per 15 minutes
+- duplicate suppression for identical submissions received within two minutes
+- a hidden honeypot field for basic bot filtering
 
 A successfully stored submission returns HTTP 201. Email delivery status does not cause the stored message to be lost.
 
@@ -80,5 +83,7 @@ npm test        # validation and escaping tests
 - JSON bodies are limited to 20 KB.
 - User input is validated and escaped before insertion into email HTML.
 - Private error details are logged server-side and not returned to visitors.
+- Resend responses are treated as delivered only when a message ID is returned without an API error.
+- Network and request timeouts prevent stalled contact requests.
 
 Never commit `.env` or deployment credentials.

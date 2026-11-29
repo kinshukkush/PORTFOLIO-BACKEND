@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { contactInput, escapeHtml } from '../server.js';
+import { contactInput, createSubmissionFingerprint, escapeHtml, isResendDeliverySuccessful } from '../server.js';
 
 test('contact input normalizes valid submissions', () => {
   const parsed = contactInput.parse({
@@ -31,4 +31,16 @@ test('email template values are escaped', () => {
     escapeHtml('<script>alert("x")</script>'),
     '&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;',
   );
+});
+
+test('submission fingerprints are stable and content-sensitive', () => {
+  const base = { email: 'person@example.com', subject: 'Hello', message: 'A sufficiently long message.' };
+  assert.equal(createSubmissionFingerprint(base), createSubmissionFingerprint({ ...base }));
+  assert.notEqual(createSubmissionFingerprint(base), createSubmissionFingerprint({ ...base, message: `${base.message}!` }));
+});
+
+test('Resend delivery requires a returned message id and no error', () => {
+  assert.equal(isResendDeliverySuccessful({ data: { id: 'email-id' }, error: null }), true);
+  assert.equal(isResendDeliverySuccessful({ data: null, error: { message: 'denied' } }), false);
+  assert.equal(isResendDeliverySuccessful(undefined), false);
 });

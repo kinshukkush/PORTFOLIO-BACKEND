@@ -1,4 +1,5 @@
 import { pathToFileURL } from 'node:url';
+import { createHash } from 'node:crypto';
 import express from 'express';
 import mongoose from 'mongoose';
 import cors from 'cors';
@@ -22,6 +23,7 @@ export const contactInput = z.object({
   email: z.string().trim().email().max(254).transform(value => value.toLowerCase()),
   subject: z.string().trim().max(160).optional().default('Portfolio enquiry'),
   message: z.string().trim().min(10).max(4000),
+  website: z.string().max(0).optional().default(''),
 }).strict();
 
 const contactSchema = new mongoose.Schema({
@@ -35,6 +37,8 @@ const contactSchema = new mongoose.Schema({
   },
 }, { timestamps: true });
 
+contactSchema.index({ email: 1, createdAt: -1 });
+
 const Contact = mongoose.models.Contact || mongoose.model('Contact', contactSchema);
 
 export const escapeHtml = value => String(value)
@@ -43,6 +47,12 @@ export const escapeHtml = value => String(value)
   .replaceAll('>', '&gt;')
   .replaceAll('"', '&quot;')
   .replaceAll("'", '&#039;');
+
+export const createSubmissionFingerprint = submission => createHash('sha256')
+  .update(`${submission.email}\n${submission.subject}\n${submission.message}`)
+  .digest('hex');
+
+export const isResendDeliverySuccessful = result => Boolean(result && !result.error && result.data?.id);
 
 const renderAdminEmail = submission => `
   <div style="font-family:Inter,Arial,sans-serif;background:#050810;color:#e5e7eb;padding:32px">
@@ -111,27 +121,45 @@ export const createApp = ({ resendClient } = {}) => {
         });
       }
 
-      const submission = await Contact.create(parsed.data);
+      const { website: _honeypot, ...contactData } = parsed.data;
+      const fingerprint = createSubmissionFingerprint(contactData);
+      const duplicateSince = new Date(Date.now() - 2 * 60 * 1000);
+      const duplicate = await Contact.exists({
+        email: contactData.email,
+        subject: contactData.subject,
+        message: contactData.message,
+        createdAt: { $gte: duplicateSince },
+      });
+      if (duplicate) {
+        return res.status(409).json({ success: false, message: 'This message was already received. Please wait before submitting it again.' });
+      }
+
+      const submission = await Contact.create(contactData);
       const delivery = { admin: 'skipped', autoReply: 'skipped' };
 
       if (resend && process.env.FROM_EMAIL && process.env.TO_EMAIL) {
-        const [adminResult, replyResult] = await Promise.allSettled([
+        const withTimeout = promise => Promise.race([
+          promise,
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Email delivery timed out.')), 8_000)),
+        ]);
+        const sends = [
           resend.emails.send({
             from: process.env.FROM_EMAIL,
             to: process.env.TO_EMAIL,
-            replyTo: parsed.data.email,
-            subject: `Portfolio: ${parsed.data.subject}`,
-            html: renderAdminEmail(parsed.data),
+            replyTo: contactData.email,
+            subject: `Portfolio: ${contactData.subject}`,
+            html: renderAdminEmail(contactData),
           }),
-          resend.emails.send({
+        ];
+        if (process.env.SEND_AUTO_REPLY === 'true') sends.push(resend.emails.send({
             from: process.env.FROM_EMAIL,
-            to: parsed.data.email,
+            to: contactData.email,
             subject: 'Thank you for getting in touch',
-            html: renderAutoReply(parsed.data),
-          }),
-        ]);
-        delivery.admin = adminResult.status === 'fulfilled' ? 'sent' : 'failed';
-        delivery.autoReply = replyResult.status === 'fulfilled' ? 'sent' : 'failed';
+            html: renderAutoReply(contactData),
+          }));
+        const results = await Promise.allSettled(sends.map(send => withTimeout(send)));
+        delivery.admin = results[0].status === 'fulfilled' && isResendDeliverySuccessful(results[0].value) ? 'sent' : 'failed';
+        if (results[1]) delivery.autoReply = results[1].status === 'fulfilled' && isResendDeliverySuccessful(results[1].value) ? 'sent' : 'failed';
       }
 
       submission.notificationStatus = delivery;
@@ -141,6 +169,8 @@ export const createApp = ({ resendClient } = {}) => {
         success: true,
         message: 'Your message has been received.',
         submissionId: submission.id,
+        fingerprint: fingerprint.slice(0, 12),
+        stored: true,
         notificationSent: delivery.admin === 'sent',
       });
     } catch (error) {
@@ -171,7 +201,11 @@ export const startServer = async () => {
   mongoose.set('sanitizeFilter', true);
   await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10_000 });
   const app = createApp();
-  return app.listen(port, () => console.log(`Portfolio backend listening on port ${port}`));
+  const server = app.listen(port, () => console.log(`Portfolio backend listening on port ${port}`));
+  server.requestTimeout = 20_000;
+  server.headersTimeout = 25_000;
+  server.keepAliveTimeout = 5_000;
+  return server;
 };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
