@@ -107,6 +107,7 @@ export const createApp = ({ resendClient } = {}) => {
     res.status(databaseReady ? 200 : 503).json({
       success: databaseReady,
       service: 'portfolio-backend',
+      release: process.env.RENDER_GIT_COMMIT?.slice(0, 7) || 'local',
       database: databaseReady ? 'ready' : 'unavailable',
       timestamp: new Date().toISOString(),
     });
