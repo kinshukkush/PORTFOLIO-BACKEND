@@ -52,6 +52,16 @@ export const createSubmissionFingerprint = submission => createHash('sha256')
   .update(`${submission.email}\n${submission.subject}\n${submission.message}`)
   .digest('hex');
 
+export const createRecentDuplicateFilter = (submission, duplicateSince) => ({
+  email: submission.email,
+  subject: submission.subject,
+  message: submission.message,
+  // This operator is created by the server, not accepted from request data.
+  // Mark it trusted so the global sanitizeFilter protection does not wrap it
+  // in `$eq` and break Date casting.
+  createdAt: mongoose.trusted({ $gte: duplicateSince }),
+});
+
 export const isResendDeliverySuccessful = result => Boolean(result && !result.error && result.data?.id);
 
 const renderAdminEmail = submission => `
@@ -124,12 +134,7 @@ export const createApp = ({ resendClient } = {}) => {
       const { website: _honeypot, ...contactData } = parsed.data;
       const fingerprint = createSubmissionFingerprint(contactData);
       const duplicateSince = new Date(Date.now() - 2 * 60 * 1000);
-      const duplicate = await Contact.exists({
-        email: contactData.email,
-        subject: contactData.subject,
-        message: contactData.message,
-        createdAt: { $gte: duplicateSince },
-      });
+      const duplicate = await Contact.exists(createRecentDuplicateFilter(contactData, duplicateSince));
       if (duplicate) {
         return res.status(409).json({ success: false, message: 'This message was already received. Please wait before submitting it again.' });
       }

@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { contactInput, createSubmissionFingerprint, escapeHtml, isResendDeliverySuccessful } from '../server.js';
+import mongoose from 'mongoose';
+import {
+  contactInput,
+  createRecentDuplicateFilter,
+  createSubmissionFingerprint,
+  escapeHtml,
+  isResendDeliverySuccessful,
+} from '../server.js';
 
 test('contact input normalizes valid submissions', () => {
   const parsed = contactInput.parse({
@@ -37,6 +44,20 @@ test('submission fingerprints are stable and content-sensitive', () => {
   const base = { email: 'person@example.com', subject: 'Hello', message: 'A sufficiently long message.' };
   assert.equal(createSubmissionFingerprint(base), createSubmissionFingerprint({ ...base }));
   assert.notEqual(createSubmissionFingerprint(base), createSubmissionFingerprint({ ...base, message: `${base.message}!` }));
+});
+
+test('duplicate date operator remains trusted when filters are sanitized', () => {
+  const duplicateSince = new Date('2026-11-29T09:24:50.500Z');
+  const filter = createRecentDuplicateFilter({
+    email: 'person@example.com',
+    subject: 'Infrastructure review',
+    message: 'A sufficiently long message.',
+  }, duplicateSince);
+
+  mongoose.sanitizeFilter(filter);
+
+  assert.equal(filter.createdAt.$gte, duplicateSince);
+  assert.equal('$eq' in filter.createdAt, false);
 });
 
 test('Resend delivery requires a returned message id and no error', () => {
